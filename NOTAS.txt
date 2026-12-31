@@ -1,0 +1,146 @@
+AGENTE DE VENTAS - PARABRISAS
+=============================
+El cliente escribe por Messenger. El bot cotiza en vivo, muestra horarios
+y consigue el teléfono. Una persona confirma y cierra: el bot no agenda.
+
+
+1. EL FLUJO
+-----------
+  Paso            El bot                             Avanza cuando hay
+  1 Carro         pide año, marca y modelo           los tres datos
+  2 Ubicación     pide código postal                 un código con cobertura
+  3 Oferta        manda precio y 4 horarios          el mensaje salió
+  4 Teléfono      un mensaje aparte, cálido          el cliente lo escribe
+  5 Dirección     pide la dirección completa         el cliente la escribe
+  6 Silencio      no contesta más                    lo llama una persona
+
+Con teléfono y dirección queda una ficha "LISTO PARA LLAMAR" en
+data/citas.txt: nombre, teléfono, dirección, carro, precio y horario.
+Si es servicio en taller, no se pide dirección.
+
+
+2. REGLAS
+---------
+Prioridad: si dos reglas chocan, gana la de número más bajo.
+
+R1. No inventar. Precio y horarios salen del sistema o no se dicen.
+R2. No pedir VIN, tarjeta ni nombre. Nunca.
+R3. Cada dato se pide una sola vez. Lo que ya se sabe no se pregunta.
+    Si el cliente no lo quiere dar, no se insiste.
+    Si falta una parte del carro, se pregunta solo esa parte:
+    "honda 2015" = "¿Qué modelo es tu Honda 2015?"
+R4. Después de los horarios solo existen dos preguntas: teléfono y, si lo
+    dio, dirección. A todo lo demás, silencio. Única excepción: el precio
+    especial de la sección 3.
+R5. Contestar corto (1 o 2 frases), en el idioma del cliente, empezando
+    por lo que sí se puede. Tono amable y sobrio: sin emojis, sin signos de
+    exclamación y sin "muchas gracias". Se limpia solo antes de enviar.
+R6. No decir al cliente la cadena del cristal ni cómo se calcula el precio
+    (el 65% es interno). No mandar links ni número de orden.
+
+Casos especiales
+  Modelo que no se reconoce    pedir el código postal; si tampoco, el teléfono
+  Ciudad, estado o dirección   valen como ubicación; solo estado = su capital
+  Código que no existe         se corrige con la ciudad que dijo
+  No se pudo consultar         se guarda el código y lo atiende una persona
+  Sin cupo en ningún lado      se dice el precio y que no hay cupo
+  Techo o vidrio lateral       no se cotiza como parabrisas
+  VIN                          no se pide nunca; si llega, se guarda
+
+
+3. PRECIOS
+----------
+Precio al cliente = 65% del total de la consulta en vivo, redondeado a 5$.
+Nunca baja de 220$. No tiene máximo.
+  Ejemplos: consulta 500$ = cliente 325$.  Consulta 700$ = cliente 455$.
+
+Carro o jeepeta común sin calibración: entre 220$ y 300$. Es el mismo 65%,
+pero no pasa de 300$. Vale solo si se cumplen las tres:
+  - el modelo está en la lista de app/precio_comun.py
+  - app/calibracion.py dice que ese año ninguna versión trae cámara
+  - la consulta en vivo no menciona cámara ni calibración
+Con cualquier duda, el 65% normal. No entran pickups, vans, lujo ni vidrio
+de atrás. Los modelos comunes y los 300$ se cambian en app/precio_comun.py.
+Los años de cada modelo, en app/calibracion.py (fuente: base oficial de NHTSA).
+Si solo algunas versiones de ese año traen cámara, cuenta como que sí calibra.
+
+Precio al cliente mayor a 400$: el mismo mensaje agrega una línea que lo
+trata como caso especial y deja abierta la conversación. Si el cliente la
+acepta, el bot pregunta su presupuesto una vez, lo anota en data/citas.txt
+como "QUIERE CONVERSAR EL PRECIO" y sigue una persona. El bot no rebaja.
+
+Dónde se cambia
+  65% y mínimo            PARTE_DEL_TOTAL y MIN_CUSTOMER_PRICE, app/safelite.py
+  Los 400$                NEGOCIAR_DESDE, app/oferta.py
+  Proxy de la consulta    SAFELITE_PROXY, .env   (host:puerto:usuario:clave)
+Todas las consultas de precio salen por ese proxy. Si falla, no hay precio
+y el chat pasa a una persona. Al cambiar .env: docker compose up -d --force-recreate
+La tabla por año (230 a 370$) ya no se usa. PRECIO, en .env, tampoco.
+
+
+4. CUÁNDO SE CALLA
+------------------
+  - ya mandó los horarios y pidió lo que faltaba
+  - iba a repetir un mensaje
+  - falló la consulta y pasó el chat a una persona
+  - el dueño escribió !hora en ese chat (manda la oferta y se calla)
+Un "hola" del dueño no lo calla.
+
+Recordatorio: uno solo por chat en toda la vida, al azar entre varios textos.
+Sale si el cliente no contestó en 30 minutos y falta el carro o el código.
+No sale: después de los horarios, de noche, en chats anteriores al arranque,
+ni si dijo gracias, luego, lo pienso, es caro o no quiero.
+
+Tareas solas, mientras el bot está encendido:
+  cada 2 min   contesta códigos postales de las últimas 6 h sin respuesta
+  cada 2 min   revisa si toca algún recordatorio
+  cada 3 min   actualiza los chats del panel
+
+
+5. USO DIARIO
+-------------
+Encender             docker compose up -d
+Aplicar cambios      docker compose restart
+Ver qué pasa         docker compose logs -f --tail 100
+Probar el código     docker compose exec bot python -m unittest discover pruebas
+Mandar una oferta    docker compose exec bot python herramientas/enviar_horario.py "Nombre Apellido"
+Probar el proxy      docker compose exec bot python herramientas/probar_proxy.py
+Resumen de chats     python3 herramientas/recopilar_chats.py
+Panel                http://localhost:8000/panel?key=CLAVE   (data/panel_key.txt)
+Webhook              http://localhost:8000/webhook
+
+
+6. DÓNDE ESTÁ CADA COSA
+-----------------------
+bot.py                  arranque
+app/oferta.py           TEXTOS de precio, teléfono, dirección y recordatorio
+app/cierre.py           lo que pasa después de los horarios
+app/safelite.py         precios, cobertura y horarios en vivo
+app/vehicle_words.py    formas raras de escribir carros y años; aquí se agregan
+app/vehicle_catalog.py  modelos bien escritos, por marca
+app/webhook_api.py      recibe los mensajes de Messenger
+app/flow.py             decide qué contestar
+app/legacy.py           extracción de datos, preguntas y envío
+app/zip_watch.py        ofertas que el webhook no contestó
+app/nudge.py            el recordatorio
+app/thread_store.py     baja los chats de Facebook
+app/dbstore.py          base de datos
+app/panel.py            panel del dueño
+app/public_pages.py     privacidad, términos y borrado de datos
+herramientas/           programas que se corren a mano
+pruebas/                pruebas sin internet; no tocan los datos
+respaldos/              copias del código anterior
+
+NO BORRAR NI COMPARTIR
+  .env, data/panel_key.txt   claves
+  data/leads.db              clientes y conversaciones
+  data/citas.txt             fichas para llamar y avisos
+  data/recopilacion/         chats exportados, con teléfonos
+
+
+7. ANTES DE CAMBIAR ALGO
+------------------------
+1. Copia data/leads.db.
+2. Cambia una sola cosa.
+3. Corre las pruebas.
+4. Reinicia y mira los logs con un chat real.
